@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>raycaster</title>
+    <style>
+        body { margin: 0; background: #111; color: #ccc; font-family: monospace; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
+        canvas { image-rendering: pixelated; display: none; }
+        .info { margin-top: 10px; font-size: 0.9rem; text-align: center; }
+        .controls { margin-top: 15px; display: flex; gap: 10px; }
+        button { padding: 8px 16px; cursor: pointer; background: #333; color: #fff; border: 1px solid #555; font-family: monospace; }
+        button:hover { background: #444; }
+        input[type=file] { display: none; }
+    </style>
+</head>
+<body>
+    <canvas id="screen" width="1280" height="960"></canvas>
+    
+    <div id="menu" class="info">
+        <p>Select a folder containing textures to start.</p>
+        <p style="font-size: 0.8rem; color: #888;">Required naming (.png, .jpg or .jpeg): wall, floor, ceiling</p>
+        <div class="controls">
+            <button onclick="document.getElementById('folderInput').click()">Select Folder</button>
+        </div>
+        <p id="status" style="color: #888; margin-top: 10px;">Waiting for folder...</p>
+    </div>
+
+    <input type="file" id="folderInput" webkitdirectory directory multiple accept="image/png, image/jpeg">
+
+<script>
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d', { alpha: false });
+const width = canvas.width;
+const height = canvas.height;
+
+const FOV = Math.PI / 3;
+const TEX_SIZE = 64;
+const MOVEMENT_SPEED = 0.05;
+const ROTATION_SPEED = 0.025;
+
+// Movement acceleration variables
+let moveAccel = 0.4;      // Acceleration rate per frame
+let moveDecel = 0.3;      // Deceleration rate per frame
+let moveMaxSpeed = 0.05;  // Maximum movement speed
+let currentMoveSpeed = 0; // Current accumulated movement speed
+
+// Rotation acceleration variables  
+let rotAccel = 0.2;       // Rotation acceleration rate per frame
+let rotDecel = 0.2;      // Rotation deceleration rate per frame
+let rotMaxSpeed = 0.025;  // Maximum rotation speed
+let currentRotSpeed = 0;  // Current accumulated rotation speed
+
+// Bobbing variables
+let bobOffset = 0;
+let bobSpeed = 0.12;
+let bobAmount = 0.08;
+let bobPhase = 0;
+
+const REQUIRED_FILES = {
+    wall: ['wall.png', 'wall.jpg', 'wall.jpeg'],
+    floor: ['floor.png', 'floor.jpg', 'floor.jpeg'],
+    ceil: ['ceiling.png', 'ceiling.jpg', 'ceiling.jpeg']
+};
+
+const worldMap = [
+    ["#","#","#","#","#","#","#","#","#","#","#","#","#","#","#","#"],
+    ["#"," "," "," "," "," "," "," "," "," "," "," "," "," "," ","#"],
+    ["#"," ","#","#"," "," "," ","#","#","#"," ","#","#","#","#","#"],
+    ["#"," "," "," "," "," "," "," "," "," "," "," ","#"," "," ","#"],
+    ["#"," "," ","#","#","#"," "," "," "," "," "," ","#"," "," ","#"],
+    ["#"," "," ","#"," "," "," "," "," "," "," "," ","#","#"," ","#"],
+    ["#"," "," ","#"," "," "," ","#","#","#"," "," "," "," "," ","#"],
+    ["#"," "," "," "," ","X"," "," "," ","#"," "," "," "," "," ","#"],
+    ["#"," ","#","#"," "," "," "," "," ","#","#","#","#"," "," ","#"],
+    ["#"," "," "," "," "," "," "," ","#","#"," "," "," "," "," ","#"],
+    ["#"," "," "," "," "," "," "," "," "," "," "," "," "," "," ","#"],
+    ["#"," "," "," "," "," "," "," "," "," "," "," ","#"," "," ","#"],
+    ["#"," ","#","#","#","#","#","#"," "," ","#","#","#"," "," ","#"],
+    ["#"," "," "," ","#"," "," "," "," "," ","#"," "," "," "," ","#"],
+    ["#"," "," "," "," "," ","#"," "," "," ","#"," "," "," "," ","#"],
+    ["#","#","#","#","#","#","#","#","#","#","#","#","#","#","#","#"]
+];
+
+function isWall(x, y) {
+    if (y < 0 || y >= worldMap.length) return true;
+    if (x < 0 || x >= worldMap[y].length) return true;
+    return worldMap[y][x] === "#";
+}
+
+function findPlayerSpawn() {
+    for (let y = 0; y < worldMap.length; y++) {
+        for (let x = 0; x < worldMap[y].length; x++) {
+            if (worldMap[y][x] === "X") {
+                worldMap[y][x] = " ";
+                return { x: x + 0.5, y: y + 0.5, dir: 0, planeX: 0, planeY: 0.66 };
+            }
+        }
+    }
+    return { x: 1.5, y: 1.5, dir: 0, planeX: 0, planeY: 0.66 };
+}
+
+let player = findPlayerSpawn();
+const keys = {};
+
+const textureData = { wall: null, floor: null, ceil: null };
+let filesLoaded = { wall: false, floor: false, ceil: false };
+const statusEl = document.getElementById('status');
+const menuEl = document.getElementById('menu');
+const canvasEl = document.getElementById('screen');
+const folderInput = document.getElementById('folderInput');
+
+folderInput.addEventListener('change', function(e) {
+    const files = Array.from(e.target.files);
+    if (files.length === 0) {
+        statusEl.innerText = "No files found in folder.";
+        return;
+    }
+    
+    const fileMap = {};
+    files.forEach(file => {
+        fileMap[file.name.toLowerCase()] = file;
+    });
+    
+    let allFound = true;
+    for (const [type, possibleNames] of Object.entries(REQUIRED_FILES)) {
+        let found = false;
+        for (const name of possibleNames) {
+            if (fileMap[name.toLowerCase()]) {
+                loadTexture(fileMap[name.toLowerCase()], type);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            allFound = false;
+            statusEl.innerText = `Missing: ${type} (${possibleNames.join(' or ')})`;
+        }
+    }
+    
+    if (allFound) {
+        statusEl.innerText = "Checking files...";
+    }
+});
+
+function loadTexture(file, type) {
+    const reader = new FileReader();
+    reader.onload = function(event) {
+        const img = new Image();
+        img.onload = function() {
+            const cvs = document.createElement('canvas');
+            cvs.width = cvs.height = TEX_SIZE;
+            const c = cvs.getContext('2d');
+            c.drawImage(img, 0, 0, TEX_SIZE, TEX_SIZE);
+            textureData[type] = c.getImageData(0, 0, TEX_SIZE, TEX_SIZE).data;
+            filesLoaded[type] = true;
+            checkReady();
+        };
+        img.src = event.target.result;
+    };
+    reader.readAsDataURL(file);
+}
+
+function checkReady() {
+    if (filesLoaded.wall && filesLoaded.floor && filesLoaded.ceil) {
+        statusEl.innerText = "Loaded successfully";
+        statusEl.style.color = "#8f8";
+        setTimeout(startGame, 1000);
+    } else {
+        const parts = [];
+        if (!filesLoaded.wall) parts.push("Wall");
+        if (!filesLoaded.floor) parts.push("Floor");
+        if (!filesLoaded.ceil) parts.push("Ceiling");
+        statusEl.innerText = `Waiting: ${parts.join(', ')}`;
+    }
+}
+
+function startGame() {
+    menuEl.style.display = 'none';
+    canvasEl.style.display = 'block';
+    loop();
+}
+
+window.addEventListener('keydown', e => keys[e.code] = true);
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+// Movement acceleration/deceleration function
+function updateMovementInput() {
+    let targetMove = 0;
+    if (keys.KeyW) targetMove = 1;
+    else if (keys.KeyS) targetMove = -1;
+    
+    // Accelerate toward target
+    if (targetMove > currentMoveSpeed) {
+        currentMoveSpeed = Math.min(currentMoveSpeed + moveAccel * 0.016, moveMaxSpeed * targetMove);
+    } else if (targetMove < currentMoveSpeed) {
+        currentMoveSpeed = Math.max(currentMoveSpeed - moveDecel * 0.016, moveMaxSpeed * targetMove);
+    } else {
+        // Decelerate to zero if no input
+        if (currentMoveSpeed > 0.001) {
+            currentMoveSpeed = Math.max(0, currentMoveSpeed - moveDecel * 0.016);
+        } else if (currentMoveSpeed < -0.001) {
+            currentMoveSpeed = Math.min(0, currentMoveSpeed + moveDecel * 0.016);
+        } else {
+            currentMoveSpeed = 0;
+        }
+    }
+    
+    return currentMoveSpeed;
+}
+
+// Rotation acceleration/deceleration function
+function updateRotationInput() {
+    let targetRot = 0;
+    if (keys.KeyD) targetRot = 1;
+    else if (keys.KeyA) targetRot = -1;
+    
+    // Accelerate toward target
+    if (targetRot > currentRotSpeed) {
+        currentRotSpeed = Math.min(currentRotSpeed + rotAccel * 0.016, rotMaxSpeed * targetRot);
+    } else if (targetRot < currentRotSpeed) {
+        currentRotSpeed = Math.max(currentRotSpeed - rotDecel * 0.016, rotMaxSpeed * targetRot);
+    } else {
+        // Decelerate to zero if no input
+        if (currentRotSpeed > 0.001) {
+            currentRotSpeed = Math.max(0, currentRotSpeed - rotDecel * 0.016);
+        } else if (currentRotSpeed < -0.001) {
+            currentRotSpeed = Math.min(0, currentRotSpeed + rotDecel * 0.016);
+        } else {
+            currentRotSpeed = 0;
+        }
+    }
+    
+    return currentRotSpeed;
+}
+
+// Walking bob function
+function updateBobbing() {
+    const isMoving = Math.abs(currentMoveSpeed) > 0.001;
+    if (isMoving) {
+        bobPhase += bobSpeed * Math.abs(currentMoveSpeed / moveMaxSpeed);
+        bobOffset = Math.sin(bobPhase) * bobAmount * Math.abs(currentMoveSpeed / moveMaxSpeed);
+    } else {
+        // Smoothly return to center
+        bobOffset *= 0.9;
+        bobPhase = 0;
+    }
+}
+
+function update() {
+    // Update rotation with acceleration
+    player.dir += updateRotationInput();
+    
+    // Update movement with acceleration
+    const move = updateMovementInput();
+    
+    if (Math.abs(move) > 0.001) {
+        const nx = player.x + Math.cos(player.dir) * move;
+        const ny = player.y + Math.sin(player.dir) * move;
+        
+        if (!isWall(Math.floor(nx), Math.floor(player.y))) player.x = nx;
+        if (!isWall(Math.floor(player.x), Math.floor(ny))) player.y = ny;
+    }
+    
+    // Update bobbing
+    updateBobbing();
+    
+    const planeScale = Math.tan(FOV / 2);
+    player.planeX = -Math.sin(player.dir) * planeScale;
+    player.planeY = Math.cos(player.dir) * planeScale;
+}
+
+const imgData = ctx.createImageData(width, height);
+const buf = imgData.data;
+
+function draw() {
+    const halfH = height / 2;
+    const bobY = Math.floor(bobOffset * height * 0.3); // Scale bob to screen height
+    
+    for (let x = 0; x < width; x++) {
+        const camX = 2 * x / width - 1;
+        const rayDirX = Math.cos(player.dir) + player.planeX * camX;
+        const rayDirY = Math.sin(player.dir) + player.planeY * camX;
+
+        let mapX = Math.floor(player.x);
+        let mapY = Math.floor(player.y);
+        let sideDistX, sideDistY;
+        const deltaDistX = (rayDirX === 0) ? 1e30 : Math.abs(1 / rayDirX);
+        const deltaDistY = (rayDirY === 0) ? 1e30 : Math.abs(1 / rayDirY);
+        
+        let stepX = rayDirX < 0 ? -1 : 1;
+        let stepY = rayDirY < 0 ? -1 : 1;
+        
+        if (rayDirX < 0) sideDistX = (player.x - mapX) * deltaDistX;
+        else sideDistX = (mapX + 1.0 - player.x) * deltaDistX;
+        
+        if (rayDirY < 0) sideDistY = (player.y - mapY) * deltaDistY;
+        else sideDistY = (mapY + 1.0 - player.y) * deltaDistY;
+
+        let hit = 0, side;
+        while (hit === 0) {
+            if (sideDistX < sideDistY) { sideDistX += deltaDistX; mapX += stepX; side = 0; }
+            else { sideDistY += deltaDistY; mapY += stepY; side = 1; }
+            if (isWall(mapX, mapY)) hit = 1;
+        }
+
+        let perpWallDist = (side === 0) ? (sideDistX - deltaDistX) : (sideDistY - deltaDistY);
+        if (perpWallDist < 0.0001) perpWallDist = 0.0001;
+
+        const lineHeight = Math.floor(height / perpWallDist);
+        let drawStart = -lineHeight / 2 + halfH + bobY;
+        if (drawStart < 0) drawStart = 0;
+        let drawEnd = lineHeight / 2 + halfH + bobY;
+        if (drawEnd >= height) drawEnd = height - 1;
+
+        let wallX = (side === 0) ? player.y + perpWallDist * rayDirY : player.x + perpWallDist * rayDirX;
+        wallX -= Math.floor(wallX);
+        let texX = Math.floor(wallX * TEX_SIZE);
+        if (side === 0 && rayDirX > 0) texX = TEX_SIZE - texX - 1;
+        if (side === 1 && rayDirY < 0) texX = TEX_SIZE - texX - 1;
+        if (texX < 0) texX = 0;
+        if (texX >= TEX_SIZE) texX = TEX_SIZE - 1;
+
+        const tex = textureData.wall;
+        const shadeBase = (side === 1) ? 0.7 : 1.0;
+
+        const lineHeightFloat = height / perpWallDist;
+        const drawStartFloat = -lineHeightFloat / 2 + halfH + bobY;
+        const drawEndFloat = lineHeightFloat / 2 + halfH + bobY;
+        
+        for (let y = Math.floor(drawStartFloat); y <= Math.floor(drawEndFloat); y++) {
+            if (y < 0 || y >= height) continue;
+            let texYVal = (y - drawStartFloat) / lineHeightFloat * TEX_SIZE;
+            if (texYVal < 0) texYVal = 0;
+            if (texYVal >= TEX_SIZE) texYVal = TEX_SIZE - 1;
+            const texYInt = Math.floor(texYVal);
+            const p = (texYInt * TEX_SIZE + texX) * 4;
+            let r = tex[p], g = tex[p+1], b = tex[p+2];
+            let fog = Math.max(0, 1 - perpWallDist / 15);
+            const idx = (y * width + x) * 4;
+            buf[idx] = Math.floor(r * shadeBase * fog);
+            buf[idx+1] = Math.floor(g * shadeBase * fog);
+            buf[idx+2] = Math.floor(b * shadeBase * fog);
+            buf[idx+3] = 255;
+        }
+
+        for (let y = Math.floor(drawEndFloat) + 1; y < height; y++) {
+            const dist = halfH / (y - halfH - bobY);
+            const floorX = player.x + rayDirX * dist;
+            const floorY = player.y + rayDirY * dist;
+            const tx = Math.floor(floorX * TEX_SIZE) & (TEX_SIZE - 1);
+            const ty = Math.floor(floorY * TEX_SIZE) & (TEX_SIZE - 1);
+            const p = (ty * TEX_SIZE + tx) * 4;
+            let r = textureData.floor[p], g = textureData.floor[p+1], b = textureData.floor[p+2];
+            let fog = Math.max(0, 1 - dist / 15);
+            const idx = (y * width + x) * 4;
+            buf[idx] = Math.floor(r * fog);
+            buf[idx+1] = Math.floor(g * fog);
+            buf[idx+2] = Math.floor(b * fog);
+            buf[idx+3] = 255;
+        }
+
+        for (let y = 0; y < Math.floor(drawStartFloat); y++) {
+            const dist = halfH / (halfH - y + bobY);  // Changed: + bobY instead of - bobY
+            const ceilX = player.x + rayDirX * dist;
+            const ceilY = player.y + rayDirY * dist;
+            const tx = Math.floor(ceilX * TEX_SIZE) & (TEX_SIZE - 1);
+            const ty = Math.floor(ceilY * TEX_SIZE) & (TEX_SIZE - 1);
+            const p = (ty * TEX_SIZE + tx) * 4;
+            let r = textureData.ceil[p], g = textureData.ceil[p+1], b = textureData.ceil[p+2];
+            let fog = Math.max(0, 1 - dist / 15);
+            const idx = (y * width + x) * 4;
+            buf[idx] = Math.floor(r * fog);
+            buf[idx+1] = Math.floor(g * fog);
+            buf[idx+2] = Math.floor(b * fog);
+            buf[idx+3] = 255;
+        }
+    }
+    ctx.putImageData(imgData, 0, 0);
+}
+
+function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
