@@ -34,7 +34,7 @@ const width = canvas.width;
 const height = canvas.height;
 
 const FOV = Math.PI / 3;
-const TEX_SIZE = 64;
+const TEX_SIZE =128;
 const MOVEMENT_SPEED = 0.05;
 const ROTATION_SPEED = 0.025;
 
@@ -70,12 +70,12 @@ const worldMap = [
     ["#"," "," ","#","#","#"," "," "," "," "," "," ","#"," "," ","#"],
     ["#"," "," ","#"," "," "," "," "," "," "," "," ","#","#"," ","#"],
     ["#"," "," ","#"," "," "," ","#","#","#"," "," "," "," "," ","#"],
-    ["#"," "," "," "," ","X"," "," "," ","#"," "," "," "," "," ","#"],
-    ["#"," ","#","#"," "," "," "," "," ","#","#","#","#"," "," ","#"],
-    ["#"," "," "," "," "," "," "," ","#","#"," "," "," "," "," ","#"],
-    ["#"," "," "," "," "," "," "," "," "," "," "," "," "," "," ","#"],
-    ["#"," "," "," "," "," "," "," "," "," "," "," ","#"," "," ","#"],
-    ["#"," ","#","#","#","#","#","#"," "," ","#","#","#"," "," ","#"],
+    ["#"," "," "," "," ","X"," "," "," "," "," "," ","#"," "," ","#"],
+    ["#"," ","#","#"," "," "," "," "," "," "," "," ","#"," "," ","#"],
+    ["#"," "," "," "," "," "," "," ","#","#"," ","#","#"," "," ","#"],
+    ["#"," "," "," "," "," "," "," "," ","#"," "," ","#"," "," ","#"],
+    ["#"," "," "," "," "," "," "," "," ","#"," "," ","#"," "," ","#"],
+    ["#"," ","#","#","#","#","#","#"," "," ","#"," ","#"," "," ","#"],
     ["#"," "," "," ","#"," "," "," "," "," ","#"," "," "," "," ","#"],
     ["#"," "," "," "," "," ","#"," "," "," ","#"," "," "," "," ","#"],
     ["#","#","#","#","#","#","#","#","#","#","#","#","#","#","#","#"]
@@ -335,7 +335,7 @@ function draw() {
             const texYInt = Math.floor(texYVal);
             const p = (texYInt * TEX_SIZE + texX) * 4;
             let r = tex[p], g = tex[p+1], b = tex[p+2];
-            let fog = Math.max(0, 1 - perpWallDist / 15);
+            let fog = Math.max(0, 1 - perpWallDist / 8);
             const idx = (y * width + x) * 4;
             buf[idx] = Math.floor(r * shadeBase * fog);
             buf[idx+1] = Math.floor(g * shadeBase * fog);
@@ -351,7 +351,7 @@ function draw() {
             const ty = Math.floor(floorY * TEX_SIZE) & (TEX_SIZE - 1);
             const p = (ty * TEX_SIZE + tx) * 4;
             let r = textureData.floor[p], g = textureData.floor[p+1], b = textureData.floor[p+2];
-            let fog = Math.max(0, 1 - dist / 15);
+            let fog = Math.max(0, 1 - dist / 8);
             const idx = (y * width + x) * 4;
             buf[idx] = Math.floor(r * fog);
             buf[idx+1] = Math.floor(g * fog);
@@ -367,7 +367,7 @@ function draw() {
             const ty = Math.floor(ceilY * TEX_SIZE) & (TEX_SIZE - 1);
             const p = (ty * TEX_SIZE + tx) * 4;
             let r = textureData.ceil[p], g = textureData.ceil[p+1], b = textureData.ceil[p+2];
-            let fog = Math.max(0, 1 - dist / 15);
+            let fog = Math.max(0, 1 - dist / 8);
             const idx = (y * width + x) * 4;
             buf[idx] = Math.floor(r * fog);
             buf[idx+1] = Math.floor(g * fog);
